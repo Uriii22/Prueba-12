@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Orbit - Dopamine Rush</title>
+    <style>
+        body {
+            background-color: #05050a;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+        #ui {
+            text-align: center;
+            margin-bottom: 10px;
+            z-index: 10;
+        }
+        h1 {
+            margin: 0;
+            font-size: 28px;
+            letter-spacing: 2px;
+            background: linear-gradient(45deg, #00f0ff, #ff007f);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        #metrics {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            font-size: 18px;
+            margin-top: 5px;
+        }
+        #combo-alert {
+            font-size: 24px;
+            font-weight: bold;
+            color: #ff007f;
+            min-height: 30px;
+            transform: scale(1);
+            transition: transform 0.1s ease;
+        }
+        canvas {
+            border-radius: 50%;
+            box-shadow: 0 0 30px rgba(0, 240, 255, 0.15);
+            cursor: pointer;
+        }
+        .instructions {
+            margin-top: 15px;
+            color: #555577;
+            font-size: 13px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>NEON ORBIT</h1>
+        <div id="metrics">
+            <div>Puntos: <span id="score" style="color: #00f0ff; font-weight:bold;">0</span></div>
+            <div>Máximo: <span id="highscore" style="color: #888;">0</span></div>
+        </div>
+        <div id="combo-alert"></div>
+    </div>
+
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    
+    <div class="instructions">Haz CLIC o toca la PANTALLA para cambiar el sentido del giro.<br>¡Esquiva los cubos rojos y absorbe las esferas de luz!</div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("score");
+        const highscoreEl = document.getElementById("highscore");
+        const comboEl = document.getElementById("combo-alert");
+
+        // Configuración del juego
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        const orbitRadius = 130;
+        
+        let playerAngle = 0;
+        let playerSpeed = 0.04; 
+        let playerDirection = 1; // 1 = horario, -1 = antihorario
+        const playerSize = 10;
+
+        let items = [];
+        let particles = [];
+        let score = 0;
+        let highscore = localStorage.getItem("neon_orbit_hi") || 0;
+        let combo = 0;
+        let gameActive = true;
+        let speedMultiplier = 1;
+
+        highscoreEl.innerText = highscore;
+
+        // Bucle de spawn de objetos (esferas buenas y cubos malos)
+        setInterval(() => {
+            if (!gameActive) return;
+            
+            // 40% probabilidad de enemigo (malo), 60% de gema (bueno)
+            const isEnemy = Math.random() < 0.40;
+            const angle = Math.random() * Math.PI * 2;
+            
+            items.push({
+                x: centerX + Math.cos(angle) * orbitRadius,
+                y: centerY + Math.sin(angle) * orbitRadius,
+                angle: angle,
+                isEnemy: isEnemy,
+                life: 300 // Desaparecen tras un tiempo si no los agarras
+            });
+        }, 600);
+
+        // Cambiar dirección al hacer clic o pulsar espacio/pantalla
+        function changeDirection() {
+            if (!gameActive) {
+                resetGame();
+                return;
+            }
+            playerDirection *= -1;
+            createParticles(centerX + Math.cos(playerAngle) * orbitRadius, centerY + Math.sin(playerAngle) * orbitRadius, "#fff", 5);
+        }
+
+        window.addEventListener("mousedown", changeDirection);
+        window.addEventListener("touchstart", (e) => { e.preventDefault(); changeDirection(); });
+        window.addEventListener("keydown", (e) => { if(e.code === "Space") changeDirection(); });
+
+        function createParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: (Math.random() - 0.5) * 6,
+                    radius: Math.random() * 3 + 1,
+                    color: color,
+                    alpha: 1
+                });
+            }
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            // Actualizar jugador
+            playerAngle += playerSpeed * playerDirection * speedMultiplier;
+            const playerX = centerX + Math.cos(playerAngle) * orbitRadius;
+            const playerY = centerY + Math.sin(playerAngle) * orbitRadius;
+
+            // Dificultad progresiva sutil
+            speedMultiplier = 1 + (score * 0.015);
+
+            // Actualizar partículas
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.alpha -= 0.03;
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+
+            // Actualizar ítems y colisiones
+            for (let i = items.length - 1; i >= 0; i--) {
+                let item = items[i];
+                item.life--;
+
+                // Calcular distancia al jugador
+                const dist = Math.hypot(playerX - item.x, playerY - item.y);
+
+                if (dist < playerSize + 8) {
+                    if (item.isEnemy) {
+                        // ¡GameOver de golpe!
+                        gameActive = false;
+                        createParticles(playerX, playerY, "#ff007f", 40);
+                        if (score > highscore) {
+                            highscore = score;
+                            localStorage.setItem("neon_orbit_hi", highscore);
+                            highscoreEl.innerText = highscore;
+                        }
+                        comboEl.innerText = "¡BOOM! Clic para reiniciar";
+                        return;
+                    } else {
+                        // Absorber gema (Dopamina instantánea)
+                        score += 1 + Math.floor(combo / 5);
+                        combo++;
+                        scoreEl.innerText = score;
+                        
+                        // Efectos de combo en la interfaz
+                        if (combo % 5 === 0) {
+                            comboEl.innerText = `¡COMBO x${combo}!`;
+                            comboEl.style.transform = "scale(1.3)";
+                            setTimeout(() => comboEl.style.transform = "scale(1)", 100);
+                        }
+
+                        createParticles(item.x, item.y, "#00f0ff", 15);
+                        items.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                if (item.life <= 0) {
+                    if (!item.isEnemy) combo = 0; // Perder una gema rompe la racha
+                    items.splice(i, 1);
+                }
+            }
+        }
+
+        function draw() {
+            // Efecto estela (Motion Blur) tapando con fondo semitransparente
+            ctx.fillStyle = "rgba(5, 5, 10, 0.3)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Dibujar línea de la órbita principal
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, orbitRadius, 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            if (!gameActive) return;
+
+            // Dibujar Jugador (Esfera Neón Cyan)
+            const playerX = centerX + Math.cos(playerAngle) * orbitRadius;
+            const playerY = centerY + Math.sin(playerAngle) * orbitRadius;
+            ctx.beginPath();
+            ctx.arc(playerX, playerY, playerSize, 0, Math.PI * 2);
+            ctx.fillStyle = "#00f0ff";
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "#00f0ff";
+            ctx.fill();
+            ctx.shadowBlur = 0; // Resetear sombras rápidas
+
+            // Dibujar Elementos
+            items.forEach(item => {
+                ctx.beginPath();
+                if (item.isEnemy) {
+                    // Enemigo: Cuadrado Rojo con rotación
+                    ctx.fillStyle = "#ff007f";
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = "#ff007f";
+                    ctx.fillRect(item.x - 7, item.y - 7, 14, 14);
+                } else {
+                    // Gema: Círculo Amarillo/Verde brillante
+                    ctx.arc(item.x, item.y, 6, 0, Math.PI * 2);
+                    ctx.fillStyle = "#ffff00";
+                    ctx.shadowBlur = 12;
+                    ctx.shadowColor = "#ffff00";
+                    ctx.fill();
+                }
+                ctx.shadowBlur = 0;
+            });
+
+            // Dibujar Partículas
+            particles.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.alpha;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            });
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        function resetGame() {
+            items = [];
+            particles = [];
+            score = 0;
+            combo = 0;
+Has dicho: Hazme un código de un videojuego rápido y entretenido de lo que quieras para pegar en githubAquí tienes el código completo de un clásico juego de Snake (Serpiente) en una sola página web HTML. Es rápido de jugar, adictivo, no requiere instalación y está listo para que lo pegues en un repositorio de GitHub (por ejemplo, para usarlo con GitHub Pages).Crea un archivo llamado index.html, pega este código dentro y súbelo a tu repositorio.html<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro Snake Game</title>
+    <style>
+        body {
+            background-color: #111;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        h1 {
+            margin-bottom: 10px;
+            text-shadow: 0 0 10px #0f0;
+        }
+        #score-board {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+        canvas {
+            border: 4px solid #333;
+            background-color: #000;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.2);
+        }
+        .instructions {
+            margin-top: 15px;
+            color: #888;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>SNAKE</h1>
+    <div id="score-board">Puntuación: <span id="score">0</span></div>
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    <div class="instructions">Usa las flechas del teclado para moverte.</div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreElement = document.getElementById("score");
+
+        const gridSize = 20;
+        const tileCount = canvas.width / gridSize;
+
+        let snake = [{x: 10, y: 10}];
+        let food = {x: 5, y: 5};
+        let dx = 1;
+        let dy = 0;
+        let score = 0;
+        let gameSpeed = 100;
+        let gameLoopTimeout;
+
+        function main() {
+            if (hasGameEnded()) {
+                alert(`¡Juego Terminado! Tu puntuación fue: ${score}`);
+                resetGame();
+            }
+
+            gameLoopTimeout = setTimeout(function onTick() {
+                clearCanvas();
+                drawFood();
+                moveSnake();
+                drawSnake();
+                main();
+            }, gameSpeed);
+        }
+
+        function clearCanvas() {
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function drawSnake() {
+            snake.forEach((part, index) => {
+                ctx.fillStyle = index === 0 ? "#0f0" : "#0a0"; // Cabeza más brillante
+                ctx.fillRect(part.x * gridSize, part.y * gridSize, gridSize - 2, gridSize - 2);
+            });
+        }
+
+        function moveSnake() {
+            const head = {x: snake[0].x + dx, y: snake[0].y + dy};
+            snake.unshift(head);
+
+            if (snake[0].x === food.x && snake[0].y === food.y) {
+                score += 10;
+                scoreElement.innerText = score;
+                generateFood();
+                // Aumenta la velocidad ligeramente cada vez que come
+                if (gameSpeed > 50) gameSpeed -= 2; 
+            } else {
+                snake.pop();
+            }
+        }
+
+        function drawFood() {
+            ctx.fillStyle = "#f00";
+            ctx.fillRect(food.x * gridSize, food.y * gridSize, gridSize - 2, gridSize - 2);
+        }
+
+        function generateFood() {
+            food.x = Math.floor(Math.random() * tileCount);
+            food.y = Math.floor(Math.random() * tileCount);
+            
+            // Evita que la comida aparezca encima de la serpiente
+            snake.forEach(part => {
+                if (part.x === food.x && part.y === food.y) {
+                    generateFood();
+                }
+            });
+        }
+
+        function hasGameEnded() {
+            // Choque con paredes
+            const hitLeftWall = snake[0].x < 0;
+            const hitRightWall = snake[0].x >= tileCount;
+            const hitToptWall = snake[0].y < 0;
+            const hitBottomWall = snake[0].y >= tileCount;
+
+            if (hitLeftWall || hitRightWall || hitToptWall || hitBottomWall) return true;
+
+            // Choque con uno mismo
+            for (let i = 4; i < snake.length; i++) {
+                if (snake[i].x === snake[0].x && snake[i].y === snake[0].y) return true;
+            }
+            return false;
+        }
+
+        function changeDirection(event) {
+            const LEFT_KEY = 37;
+            const UP_KEY = 38;
+            const RIGHT_KEY = 39;
+            const DOWN_KEY = 40;
+
+            const keyPressed = event.keyCode;
+            const goingUp = dy === -1;
+            const goingDown = dy === 1;
+            const goingRight = dx === 1;
+            const goingLeft = dx === -1;
+
+            if (keyPressed === LEFT_KEY && !goingRight) { dx = -1; dy = 0; }
+            if (keyPressed === UP_KEY && !goingDown) { dx = 0; dy = -1; }
+            if (keyPressed === RIGHT_KEY && !goingLeft) { dx = 1; dy = 0; }
+            if (keyPressed === DOWN_KEY && !goingUp) { dx = 0; dy = 1; }
+        }
+
+        function resetGame() {
+            snake = [{x: 10, y: 10}];
+            food = {x: 5, y: 5};
+            dx = 1;
+            dy = 0;
+            score = 0;
+            gameSpeed = 100;
+            scoreElement.innerText = score;
+        }
+
+        document.addEventListener("keydown", changeDirection);
+        generateFood();
+        main();
+    </script>
+</body>
+</html>
+Usa el código con precaución.Características de este código:Diseño limpio: Estética retro arcade con sombras de neón verde.Dificultad progresiva: La velocidad del juego aumenta ligeramente cada vez que la serpiente come una manzana.Todo en uno: HTML, CSS y JavaScript estructurados en un solo archivo plano para máxima comodidad.Si te interesa, puedo ayudarte a añadirle más funciones. Dime si te gustaría incluir:Un sistema para guardar la puntuación máxima (High Score).Controles táctiles en pantalla para poder jugar desde el móvil.Un diseño visual diferente (como temática cyberpunk o espacial).Las respuestas de la IA pueden contener errores. Más informaciónHas dicho: inventa un código de un juego super enganchadizo y dopamínico nuevo y fácil de jugarAquí tienes "Neon Orbit", un juego completamente nuevo, minimalistico y altamente adictivo basado en el ritmo y los reflejos (estilo One-Button Game).La mecánica genera mucha dopamina porque el juego acelera rápido, incluye efectos visuales de explosiones de partículas y un sistema de "Racha de Combos" que premia el riesgo.Crea un archivo llamado index.html y pega este código. ¡Listo para jugar o subir a GitHub!html<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Orbit - Dopamine Rush</title>
+    <style>
+        body {
+            background-color: #05050a;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+        #ui {
+            text-align: center;
+            margin-bottom: 10px;
+            z-index: 10;
+        }
+        h1 {
+            margin: 0;
+            font-size: 28px;
+            letter-spacing: 2px;
+            background: linear-gradient(45deg, #00f0ff, #ff007f);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        #metrics {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            font-size: 18px;
+            margin-top: 5px;
+        }
+        #combo-alert {
+            font-size: 24px;
+            font-weight: bold;
+            color: #ff007f;
+            min-height: 30px;
+            transform: scale(1);
+            transition: transform 0.1s ease;
+        }
+        canvas {
+            border-radius: 50%;
+            box-shadow: 0 0 30px rgba(0, 240, 255, 0.15);
+            cursor: pointer;
+        }
+        .instructions {
+            margin-top: 15px;
+            color: #555577;
+            font-size: 13px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>NEON ORBIT</h1>
+        <div id="metrics">
+            <div>Puntos: <span id="score" style="color: #00f0ff; font-weight:bold;">0</span></div>
+            <div>Máximo: <span id="highscore" style="color: #888;">0</span></div>
+        </div>
+        <div id="combo-alert"></div>
+    </div>
+
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    
+    <div class="instructions">Haz CLIC o toca la PANTALLA para cambiar el sentido del giro.<br>¡Esquiva los cubos rojos y absorbe las esferas de luz!</div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("score");
+        const highscoreEl = document.getElementById("highscore");
+        const comboEl = document.getElementById("combo-alert");
+
+        // Configuración del juego
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        const orbitRadius = 130;
+        
+        let playerAngle = 0;
+        let playerSpeed = 0.04; 
+        let playerDirection = 1; // 1 = horario, -1 = antihorario
+        const playerSize = 10;
+
+        let items = [];
+        let particles = [];
+        let score = 0;
+        let highscore = localStorage.getItem("neon_orbit_hi") || 0;
+        let combo = 0;
+        let gameActive = true;
+        let speedMultiplier = 1;
+
+        highscoreEl.innerText = highscore;
+
+        // Bucle de spawn de objetos (esferas buenas y cubos malos)
+        setInterval(() => {
+            if (!gameActive) return;
+            
+            // 40% probabilidad de enemigo (malo), 60% de gema (bueno)
+            const isEnemy = Math.random() < 0.40;
+            const angle = Math.random() * Math.PI * 2;
+            
+            items.push({
+                x: centerX + Math.cos(angle) * orbitRadius,
+                y: centerY + Math.sin(angle) * orbitRadius,
+                angle: angle,
+                isEnemy: isEnemy,
+                life: 300 // Desaparecen tras un tiempo si no los agarras
+            });
+        }, 600);
+
+        // Cambiar dirección al hacer clic o pulsar espacio/pantalla
+        function changeDirection() {
+            if (!gameActive) {
+                resetGame();
+                return;
+            }
+            playerDirection *= -1;
+            createParticles(centerX + Math.cos(playerAngle) * orbitRadius, centerY + Math.sin(playerAngle) * orbitRadius, "#fff", 5);
+        }
+
+        window.addEventListener("mousedown", changeDirection);
+        window.addEventListener("touchstart", (e) => { e.preventDefault(); changeDirection(); });
+        window.addEventListener("keydown", (e) => { if(e.code === "Space") changeDirection(); });
+
+        function createParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: (Math.random() - 0.5) * 6,
+                    radius: Math.random() * 3 + 1,
+                    color: color,
+                    alpha: 1
+                });
+            }
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            // Actualizar jugador
+            playerAngle += playerSpeed * playerDirection * speedMultiplier;
+            const playerX = centerX + Math.cos(playerAngle) * orbitRadius;
+            const playerY = centerY + Math.sin(playerAngle) * orbitRadius;
+
+            // Dificultad progresiva sutil
+            speedMultiplier = 1 + (score * 0.015);
+
+            // Actualizar partículas
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.alpha -= 0.03;
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+
+            // Actualizar ítems y colisiones
+            for (let i = items.length - 1; i >= 0; i--) {
+                let item = items[i];
+                item.life--;
+
+                // Calcular distancia al jugador
+                const dist = Math.hypot(playerX - item.x, playerY - item.y);
+
+                if (dist < playerSize + 8) {
+                    if (item.isEnemy) {
+                        // ¡GameOver de golpe!
+                        gameActive = false;
+                        createParticles(playerX, playerY, "#ff007f", 40);
+                        if (score > highscore) {
+                            highscore = score;
+                            localStorage.setItem("neon_orbit_hi", highscore);
+                            highscoreEl.innerText = highscore;
+                        }
+                        comboEl.innerText = "¡BOOM! Clic para reiniciar";
+                        return;
+                    } else {
+                        // Absorber gema (Dopamina instantánea)
+                        score += 1 + Math.floor(combo / 5);
+                        combo++;
+                        scoreEl.innerText = score;
+                        
+                        // Efectos de combo en la interfaz
+                        if (combo % 5 === 0) {
+                            comboEl.innerText = `¡COMBO x${combo}!`;
+                            comboEl.style.transform = "scale(1.3)";
+                            setTimeout(() => comboEl.style.transform = "scale(1)", 100);
+                        }
+
+                        createParticles(item.x, item.y, "#00f0ff", 15);
+                        items.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                if (item.life <= 0) {
+                    if (!item.isEnemy) combo = 0; // Perder una gema rompe la racha
+                    items.splice(i, 1);
+                }
+            }
+        }
+
+        function draw() {
+            // Efecto estela (Motion Blur) tapando con fondo semitransparente
+            ctx.fillStyle = "rgba(5, 5, 10, 0.3)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Dibujar línea de la órbita principal
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, orbitRadius, 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            if (!gameActive) return;
+
+            // Dibujar Jugador (Esfera Neón Cyan)
+            const playerX = centerX + Math.cos(playerAngle) * orbitRadius;
+            const playerY = centerY + Math.sin(playerAngle) * orbitRadius;
+            ctx.beginPath();
+            ctx.arc(playerX, playerY, playerSize, 0, Math.PI * 2);
+            ctx.fillStyle = "#00f0ff";
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "#00f0ff";
+            ctx.fill();
+            ctx.shadowBlur = 0; // Resetear sombras rápidas
+
+            // Dibujar Elementos
+            items.forEach(item => {
+                ctx.beginPath();
+                if (item.isEnemy) {
+                    // Enemigo: Cuadrado Rojo con rotación
+                    ctx.fillStyle = "#ff007f";
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = "#ff007f";
+                    ctx.fillRect(item.x - 7, item.y - 7, 14, 14);
+                } else {
+                    // Gema: Círculo Amarillo/Verde brillante
+                    ctx.arc(item.x, item.y, 6, 0, Math.PI * 2);
+                    ctx.fillStyle = "#ffff00";
+                    ctx.shadowBlur = 12;
+                    ctx.shadowColor = "#ffff00";
+                    ctx.fill();
+                }
+                ctx.shadowBlur = 0;
+            });
+
+            // Dibujar Partículas
+            particles.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.alpha;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            });
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        function resetGame() {
+            items = [];
+            particles = [];
+            score = 0;
+            combo = 0;
+Usa el código con precaución.speedMultiplier = 1;playerAngle = 0;scoreEl.innerText = score;comboEl.innerText = "";gameActive = true;}loop();
